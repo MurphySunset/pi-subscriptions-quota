@@ -1,5 +1,6 @@
 package info.mourey.quotas;
 import android.app.*;
+import android.graphics.*;
 import android.app.job.*;
 import android.appwidget.*;
 import android.content.*;
@@ -41,6 +42,15 @@ public class Widget extends AppWidgetProvider {
    h.setInstanceFollowRedirects(false);h.setConnectTimeout(9000);h.setReadTimeout(12000);
    h.setRequestProperty("Accept","application/json");
    if(token!=null)h.setRequestProperty("Authorization","Bearer "+token);
+   if(token!=null && url.startsWith("https://chatgpt.com/")){
+    // Account routing only; the API authenticates the bearer token.
+    String[] parts=token.split("[.]");
+    if(parts.length==3)try{
+     JSONObject claims=new JSONObject(new String(Base64.decode(parts[1],Base64.URL_SAFE),"UTF-8"));
+     String account=claims.getJSONObject("https://api.openai.com/auth").getString("chatgpt_account_id");
+     if(account.matches("[a-zA-Z0-9_-]+"))h.setRequestProperty("ChatGPT-Account-Id",account);
+    }catch(JSONException|IllegalArgumentException ignored){}
+   }
    if(body!=null){h.setDoOutput(true);h.setRequestProperty("Content-Type",body.startsWith("{")?"application/json":"application/x-www-form-urlencoded");try(OutputStream o=h.getOutputStream()){o.write(body.getBytes("UTF-8"));}}
    int n=h.getResponseCode();if(n!=200)throw new Http(n);
    try(BufferedReader r=new BufferedReader(new InputStreamReader(h.getInputStream()))){StringBuilder s=new StringBuilder();String l;while((l=r.readLine())!=null)s.append(l);return new JSONObject(s.toString());}
@@ -68,15 +78,47 @@ public class Widget extends AppWidgetProvider {
  static synchronized void sync(Context c){
   SharedPreferences p=prefs(c);
   for(String k:new String[]{"go","ai"})if(p.contains(k)){
-   try{JSONObject d=get(c,k);p.edit().putString(k+"row",format(d,k.equals("go"),false)).putString(k+"detail",format(d,k.equals("go"),true)).putString(k+"date",LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))).remove(k+"err").commit();}
+   try{JSONObject d=get(c,k);p.edit().putString(k+"data",d.toString()).putString(k+"detail",format(d,k.equals("go"),true)).putString(k+"date",LocalDateTime.now().format(DateTimeFormatter.ofPattern("dd/MM HH:mm"))).remove(k+"err").commit();}
    catch(Exception e){p.edit().putString(k+"err",error(e)).commit();}
   }draw(c);
  }
- static String line(Context c,String k,boolean detail){SharedPreferences p=prefs(c);String err=p.getString(k+"err",null);if(err!=null&&!detail)return err;return (err==null?"":err+"\n")+p.getString(k+(detail?"detail":"row"),p.contains(k)?"En attente":"À connecter")+(detail&&p.contains(k+"date")?"\nRelevé : "+p.getString(k+"date",""):"");}
- static void draw(Context c){RemoteViews v=new RemoteViews(c.getPackageName(),R.layout.card);
-  v.setTextViewText(R.id.ai,"OpenAI     "+line(c,"ai",false));v.setTextViewText(R.id.go,"OpenCode\n"+line(c,"go",false));
-  SharedPreferences p=prefs(c);String k=p.contains("godate")&&!p.contains("goerr")?"go":"ai";
-  v.setTextViewText(R.id.time,"RESTE    •    "+p.getString(k+"date","Configurer")+"    ↗");
+ static RemoteViews meters(Context c,String k,boolean header){
+  SharedPreferences p=prefs(c);
+  RemoteViews card=new RemoteViews(c.getPackageName(),header&&k.equals("ai")?R.layout.card:R.layout.section);
+  card.removeAllViews(R.id.rows);
+  boolean go=k.equals("go");
+  if(header){
+   RemoteViews title=new RemoteViews(c.getPackageName(),R.layout.title);
+   title.setTextViewText(R.id.title,go?"OpenCode Go":"OpenAI Codex");
+   title.setTextViewText(R.id.stamp,p.getString(k+"err",p.contains(k)?"Reste  ·  "+p.getString(k+"date","…"):"À connecter"));
+   card.addView(R.id.rows,title);
+  }
+  if(p.contains(k+"err"))return card;
+  try{
+   JSONObject data=new JSONObject(p.getString(k+"data","{}"));int index=0;
+   for(String n:go?new String[]{"rolling","weekly","monthly"}:new String[]{"primary_window","secondary_window"}){
+    String label=new String[]{"5 h","7 j","1 mois"}[index++];
+    JSONObject w=data.optJSONObject(n);if(w==null)continue;
+    if(!go&&w.has("limit_window_seconds")){long h=w.getLong("limit_window_seconds")/3600;label=h%24==0?h/24+" j":h+" h";}
+    float left=(float)Math.max(0,Math.min(100,100-w.getDouble(go?"percent":"used_percent")));
+    int ink=left<33?0xffe48a7a:left<66?0xffeab65d:0xfff1efea;
+    RemoteViews row=new RemoteViews(c.getPackageName(),R.layout.row);
+    row.setTextViewText(R.id.label,label);row.setTextViewText(R.id.value,Math.round(left)+" %");row.setTextColor(R.id.value,ink);
+    Bitmap bar=Bitmap.createBitmap(320,12,Bitmap.Config.ARGB_8888);
+    Canvas canvas=new Canvas(bar);Paint paint=new Paint(1);paint.setColor(0xff434346);
+    canvas.drawRoundRect(0,0,320,12,6,6,paint);paint.setColor(ink);canvas.drawRoundRect(0,0,left*3.2f,12,6,6,paint);
+    row.setImageViewBitmap(R.id.bar,bar);
+    String reset="—";
+    try{ZonedDateTime t=(go?Instant.parse(w.getString("resetsAt")):Instant.ofEpochSecond(w.getLong("reset_at"))).atZone(ZoneId.systemDefault());
+     reset=t.format(DateTimeFormatter.ofPattern(t.toLocalDate().equals(LocalDate.now())?"HH:mm":label.equals("1 mois")?"dd/MM HH:mm":"EEE HH:mm",java.util.Locale.FRANCE));
+    }catch(Exception ignored){}
+    row.setTextViewText(R.id.reset,"↻  "+reset);card.addView(R.id.rows,row);
+   }
+  }catch(JSONException ignored){}
+  return card;
+ }
+ static void draw(Context c){RemoteViews v=meters(c,"ai",true);
+  v.addView(R.id.rows,meters(c,"go",true));
   v.setOnClickPendingIntent(R.id.card,PendingIntent.getActivity(c,0,new Intent(c,Main.class),PendingIntent.FLAG_IMMUTABLE));
   AppWidgetManager.getInstance(c).updateAppWidget(new ComponentName(c,Widget.class),v);
  }

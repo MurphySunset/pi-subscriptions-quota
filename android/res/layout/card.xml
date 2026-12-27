@@ -1,5 +1,3 @@
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/card" android:layout_width="match_parent" android:layout_height="match_parent" android:gravity="center_vertical" android:paddingHorizontal="14dp" android:orientation="vertical" android:background="@drawable/bg">
-<TextView android:id="@+id/time" android:layout_width="match_parent" android:layout_height="wrap_content" android:text="QUOTAS RESTANTS" android:textSize="11sp" android:textColor="#BDCCDE"/>
-<TextView android:id="@+id/ai" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="OpenAI" android:textSize="14sp" android:textStyle="bold" android:textColor="#70F3CA"/>
-<TextView android:id="@+id/go" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" android:text="OpenCode" android:textSize="14sp" android:textStyle="bold" android:textColor="#AFBAFF"/>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@+id/card" android:layout_width="match_parent" android:layout_height="match_parent" android:paddingVertical="6dp" android:gravity="center_vertical" android:paddingHorizontal="14dp" android:orientation="vertical" android:background="@drawable/bg">
+<LinearLayout android:id="@+id/rows" android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="vertical"/>
 </LinearLayout>
